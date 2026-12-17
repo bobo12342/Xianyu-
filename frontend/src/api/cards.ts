@@ -30,6 +30,12 @@ const cardResponse = async <T = unknown>(request: Promise<unknown>): Promise<Api
   return { ...(result as ApiResponse<T>), success: true }
 }
 
+// 关联商品预览项
+export interface CardRelatedItemPreview {
+  item_id: string
+  title?: string | null
+}
+
 // 卡券类型定义
 export interface CardData {
   id?: number
@@ -65,6 +71,8 @@ export interface CardData {
   updated_at?: string
   user_id?: number
   item_ids?: string[]  // 关联的商品ID列表（多对多）
+  related_item_count?: number  // 关联商品总数
+  related_items_preview?: CardRelatedItemPreview[]  // 关联商品预览（最多3条）
   card_source?: 'own' | 'dock_l1' | 'dock_l2'  // 关联来源（从关联表返回）
   dock_record_id?: number | null  // 对接记录ID（从关联表返回）
 }
@@ -75,6 +83,7 @@ export interface CardQueryParams {
   page_size?: number
   search?: string
   type?: string
+  relation_status?: string
 }
 
 // 卡券分页响应
@@ -93,6 +102,7 @@ export const getCards = async (params?: CardQueryParams): Promise<CardPaginatedR
   if (params?.page_size) query.set('page_size', String(params.page_size))
   if (params?.search) query.set('search', params.search)
   if (params?.type) query.set('type', params.type)
+  if (params?.relation_status) query.set('relation_status', params.relation_status)
   const qs = query.toString()
   const url = qs ? `${CARD_PREFIX}?${qs}` : CARD_PREFIX
   return cardData<CardPaginatedResult>(get(url))

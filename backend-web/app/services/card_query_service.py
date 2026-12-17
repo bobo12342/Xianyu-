@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
-from sqlalchemy import select, func, or_, and_
+from sqlalchemy import select, func, or_, and_, exists
 from sqlalchemy.orm import selectinload, load_only
 
 from common.models.card import Card
+from common.models.card_item_relation import CardItemRelation
 from common.models.dock_record import DockRecord
 from common.models.dock_code_binding import DockCodeBinding
+from common.models.xy_catalog_item import XYCatalogItem
 from common.services.card_matcher import CardMatcher
 from common.utils.time_utils import safe_isoformat
 from common.db.query_conditions import not_deleted
@@ -47,6 +49,7 @@ class CardQueryMixin:
         page_size: int = 20,
         search: str = "",
         card_type: str = "",
+        relation_status: str = "",
         lite: bool = False,
     ) -> Dict[str, Any]:
         """分页获取卡券列表
@@ -57,6 +60,7 @@ class CardQueryMixin:
             page_size: 每页数量
             search: 搜索关键词（匹配名称或描述）
             card_type: 卡券类型过滤（api/text/data/image）
+            relation_status: 关联商品状态过滤（bound-已关联，unbound-未关联）
             lite: 轻量模式。为 True 时仅返回列表/选择场景所需的轻字段，
                 剔除 text_content/data_content/api_config/image_urls 等大字段，
                 用于「商品关联卡券」等需要一次性拉取全部卡券的场景，显著减小
@@ -78,6 +82,15 @@ class CardQueryMixin:
             )
         if card_type:
             base_conditions.append(Card.type == card_type)
+        if relation_status in ("bound", "unbound"):
+            rel_exists_cond = [
+                CardItemRelation.card_id == Card.id,
+                not_deleted(CardItemRelation),
+            ]
+            if user_id is not None:
+                rel_exists_cond.append(CardItemRelation.user_id == user_id)
+            has_relation = exists(select(1).where(*rel_exists_cond))
+            base_conditions.append(has_relation if relation_status == "bound" else ~has_relation)
         
         # 查询总数
         count_stmt = select(func.count(Card.id))
@@ -100,8 +113,49 @@ class CardQueryMixin:
         total_pages = (total + page_size - 1) // page_size if total > 0 else 0
 
         to_dict = self._card_to_dict_lite if lite else self._card_to_dict_simple
+        card_dicts = [to_dict(card) for card in cards]
+
+        # 非轻量模式下批量附加关联商品预览（避免 N+1 查询）
+        if not lite and cards:
+            card_ids = [card.id for card in cards]
+            rel_stmt = select(CardItemRelation.card_id, CardItemRelation.item_id).where(
+                CardItemRelation.card_id.in_(card_ids),
+                not_deleted(CardItemRelation),
+            )
+            if user_id is not None:
+                rel_stmt = rel_stmt.where(CardItemRelation.user_id == user_id)
+            rel_rows = (await self.session.execute(rel_stmt)).all()
+
+            card_item_map: Dict[int, List[str]] = {}
+            all_item_ids: set[str] = set()
+            for cid, iid in rel_rows:
+                item_list = card_item_map.setdefault(cid, [])
+                if iid not in item_list:
+                    item_list.append(iid)
+                    all_item_ids.add(iid)
+
+            item_title_map: Dict[str, Optional[str]] = {}
+            if all_item_ids:
+                item_stmt = select(XYCatalogItem.item_id, XYCatalogItem.title).where(
+                    XYCatalogItem.item_id.in_(all_item_ids)
+                )
+                if user_id is not None:
+                    item_stmt = item_stmt.where(XYCatalogItem.owner_id == user_id)
+                for iid, title in (await self.session.execute(item_stmt)).all():
+                    if iid not in item_title_map or (not item_title_map[iid] and title):
+                        item_title_map[iid] = title
+
+            for item_dict in card_dicts:
+                cid = item_dict.get("id")
+                related_ids = card_item_map.get(cid, [])
+                item_dict["related_item_count"] = len(related_ids)
+                item_dict["related_items_preview"] = [
+                    {"item_id": iid, "title": item_title_map.get(iid)}
+                    for iid in related_ids[:3]
+                ]
+
         return {
-            "list": [to_dict(card) for card in cards],
+            "list": card_dicts,
             "total": total,
             "page": page,
             "page_size": page_size,

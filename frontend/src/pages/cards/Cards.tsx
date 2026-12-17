@@ -49,9 +49,11 @@ export function Cards() {
   // 已应用的查询条件（仅在点「查询」或回车时更新，用于实际发起请求）
   const [searchText, setSearchText] = useState('')
   const [typeFilter, setTypeFilter] = useState<string>('')
+  const [relationFilter, setRelationFilter] = useState<string>('')
   // 草稿状态：承接输入框/下拉的即时输入，不触发查询
   const [searchDraft, setSearchDraft] = useState('')
   const [typeDraft, setTypeDraft] = useState<string>('')
+  const [relationDraft, setRelationDraft] = useState<string>('')
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
   const [deleteConfirm, setDeleteConfirm] = useState<{ open: boolean; card: CardData | null }>({ open: false, card: null })
   const [batchDeleteConfirm, setBatchDeleteConfirm] = useState(false)
@@ -73,18 +75,20 @@ export function Cards() {
   const [pageSize, setPageSize] = useState(20)
 
   // 加载卡券列表（后端分页）
-  const loadCards = (p?: number, ps?: number, s?: string, t?: string) => {
+  const loadCards = (p?: number, ps?: number, s?: string, t?: string, r?: string) => {
     if (!_hasHydrated || !isAuthenticated || !token) return
     const currentPage = p ?? page
     const currentPageSize = ps ?? pageSize
     const currentSearch = s ?? searchText
     const currentType = t ?? typeFilter
+    const currentRelation = r ?? relationFilter
     setLoading(true)
     return getCards({
         page: currentPage,
         page_size: currentPageSize,
         search: currentSearch || undefined,
         type: currentType || undefined,
+        relation_status: currentRelation || undefined,
       }).then((result: CardPaginatedResult) => {
       setCards(result.list || [])
       setTotal(result.total || 0)
@@ -101,18 +105,21 @@ export function Cards() {
   const handleSearch = () => {
     setSearchText(searchDraft)
     setTypeFilter(typeDraft)
+    setRelationFilter(relationDraft)
     setPage(1)
-    loadCards(1, pageSize, searchDraft, typeDraft)
+    loadCards(1, pageSize, searchDraft, typeDraft, relationDraft)
   }
 
   // 重置筛选：清空草稿与已应用条件，并从第 1 页重新加载
   const handleResetFilter = () => {
     setSearchDraft('')
     setTypeDraft('')
+    setRelationDraft('')
     setSearchText('')
     setTypeFilter('')
+    setRelationFilter('')
     setPage(1)
-    loadCards(1, pageSize, '', '')
+    loadCards(1, pageSize, '', '', '')
   }
 
   // 当前页数据即后端返回的列表
@@ -270,12 +277,24 @@ export function Cards() {
                 <option value="image">图片卡券</option>
               </select>
             </div>
+            <div className="input-group">
+              <label className="input-label">关联商品</label>
+              <select
+                value={relationDraft}
+                onChange={e => setRelationDraft(e.target.value)}
+                className="input-ios"
+              >
+                <option value="">全部</option>
+                <option value="bound">已关联</option>
+                <option value="unbound">未关联</option>
+              </select>
+            </div>
             <div className="flex items-end gap-2 ml-auto">
               <button onClick={handleSearch} className="btn-ios-primary">
                 <Search className="w-4 h-4" />
                 查询
               </button>
-              {(searchDraft || typeDraft) && (
+              {(searchDraft || typeDraft || relationDraft) && (
                 <button onClick={handleResetFilter} className="btn-ios-secondary text-red-500">
                   重置筛选
                 </button>
@@ -320,6 +339,7 @@ export function Cards() {
                   <th className="whitespace-nowrap min-w-[250px]">名称</th>
                   <th className="whitespace-nowrap">类型</th>
                   <th className="whitespace-nowrap min-w-[300px]">内容预览</th>
+                  <th className="whitespace-nowrap min-w-[220px]">关联商品预览</th>
                   <th className="whitespace-nowrap">发货设置</th>
                   <th className="whitespace-nowrap">对接信息</th>
                   <th className="whitespace-nowrap">状态</th>
@@ -330,10 +350,10 @@ export function Cards() {
               <tbody>
                 {pagedCards.length === 0 ? (
                   <tr>
-                    <td colSpan={10}>
+                    <td colSpan={11}>
                       <div className="empty-state py-8">
                         <Ticket className="empty-state-icon" />
-                        <p className="text-gray-500">{searchText || typeFilter ? '没有匹配的卡券' : '暂无卡券数据'}</p>
+                        <p className="text-gray-500">{searchText || typeFilter || relationFilter ? '没有匹配的卡券' : '暂无卡券数据'}</p>
                       </div>
                     </td>
                   </tr>
@@ -404,6 +424,51 @@ export function Cards() {
                             {card.type === 'api' && (card.api_config?.url || '-')}
                             {!['text', 'data', 'api', 'image'].includes(card.type) && '-'}
                           </code>
+                        )}
+                      </td>
+                      {/* 关联商品预览 */}
+                      <td className="align-top max-w-[240px] text-xs">
+                        {(card.related_item_count || 0) > 0 ? (
+                          <div className="flex flex-col gap-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="badge-success text-[11px]">
+                                已关联 {card.related_item_count} 个
+                              </span>
+                              <button
+                                onClick={() => { setRelationReadonly(true); setRelationCard(card) }}
+                                className="text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-0.5 text-[11px] font-medium"
+                              >
+                                <Eye className="w-3 h-3" />
+                                查看详情
+                              </button>
+                            </div>
+                            <div className="flex flex-col gap-0.5 text-slate-600 dark:text-slate-300">
+                              {(card.related_items_preview || []).slice(0, 2).map(item => (
+                                <span
+                                  key={item.item_id}
+                                  className="truncate max-w-[220px]"
+                                  title={`${item.title || '未命名商品'} (${item.item_id})`}
+                                >
+                                  • {item.title || item.item_id}
+                                </span>
+                              ))}
+                              {(card.related_item_count || 0) > 2 && (
+                                <span className="text-[11px] text-slate-400">
+                                  等共 {card.related_item_count} 个商品
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5">
+                            <span className="badge-gray text-[11px]">未关联</span>
+                            <button
+                              onClick={() => { setRelationReadonly(false); setRelationCard(card) }}
+                              className="text-blue-600 dark:text-blue-400 hover:underline text-[11px]"
+                            >
+                              去关联
+                            </button>
+                          </div>
                         )}
                       </td>
                       {/* 发货设置：发货次数 + 延时 */}
